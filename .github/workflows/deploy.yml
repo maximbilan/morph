@@ -3,6 +3,16 @@ description: This workflow deploys the Google Cloud Functions
 
 on:
   workflow_dispatch:
+  # Runs on every PR merge. Merges made by update_deps.yml don't trigger this,
+  # so that workflow starts the deploy itself.
+  push:
+    branches:
+      - main
+
+# One deploy at a time; a running deploy is never cancelled
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
 
 jobs:
   deploy:
