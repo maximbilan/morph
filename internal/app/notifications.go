@@ -8,6 +8,7 @@ import (
 	"log"
 	"math"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -93,8 +94,43 @@ var privatAccounts = map[string]string{
 	"5*89": "PrivatEUR",
 }
 
+// Revolut has one MoneyWiz account per currency.
+const (
+	revolutEURAccount = "RevolutEUR"
+	revolutUSDAccount = "RevolutUSD"
+)
+
+// revolutPromptHint is added to the AI prompt for Revolut notifications, which
+// may mention other amounts next to the transaction itself.
+const revolutPromptHint = "\nThis is a Revolut notification. Use the amount of this transaction only, never a running total (such as spent today or this month), a balance, cashback or points. If the amount is shown in two currencies, use the one charged to the account (EUR or USD). Declined or failed payments are not transactions."
+
+// revolutBalancePattern matches the line naming the charged account, e.g.
+// "GBP Balance: £83.86".
+var revolutBalancePattern = regexp.MustCompile(`\b(EUR|USD) BALANCE\b`)
+
+// resolveRevolutAccount picks the account by currency: the balance line when
+// present, otherwise the currencies mentioned. EUR is the main account, so
+// without a balance line USD is used only when EUR isn't mentioned.
+func resolveRevolutAccount(text string) string {
+	upper := strings.ToUpper(text)
+	if match := revolutBalancePattern.FindStringSubmatch(upper); match != nil {
+		if match[1] == "USD" {
+			return revolutUSDAccount
+		}
+		return revolutEURAccount
+	}
+
+	hasEUR := strings.Contains(upper, "€") || strings.Contains(upper, "EUR")
+	hasUSD := strings.Contains(upper, "$") || strings.Contains(upper, "USD")
+	if hasUSD && !hasEUR {
+		return revolutUSDAccount
+	}
+	return revolutEURAccount
+}
+
 // resolveAccountName picks the MoneyWiz account from the app and the masked
-// account in the message, falling back to the app name when unrecognized.
+// account or currency in the notification text, falling back to the app name
+// when unrecognized.
 func resolveAccountName(app string, message string) string {
 	switch detectBank(app) {
 	case "bbva":
@@ -107,6 +143,8 @@ func resolveAccountName(app string, message string) string {
 		if account := matchAccountToken(message, privatAccounts); account != "" {
 			return account
 		}
+	case "revolut":
+		return resolveRevolutAccount(message)
 	}
 
 	log.Printf("[Morph] Could not resolve account for app %q, using app name", app)
@@ -123,6 +161,8 @@ func detectBank(app string) string {
 		return "pumb"
 	case strings.Contains(normalized, "privat"):
 		return "privat"
+	case strings.Contains(normalized, "revolut"):
+		return "revolut"
 	default:
 		return ""
 	}
@@ -190,6 +230,9 @@ func NotificationHandler(w http.ResponseWriter, r *http.Request) {
 
 	systemPrompt := "You are a data analyst. Your task is to analyze a bank push notification and classify it into a category, subcategory, and amount. First decide whether the notification represents an actual financial transaction (a debit or credit on an account): set isTransaction to false for anything that is not a transaction, such as promotional or marketing messages, security or login alerts, or general informational messages, and set it to true only for real transactions. You MUST ONLY use the categories and subcategories provided below—do not invent new ones. Only use 'Other' as a last resort, when no subcategory could plausibly fit—never because you are unsure; if two fit, pick the more likely one. Extract the transaction amount from the notification text as a number (use 0 when there is no transaction). Output a single-line JSON object with only these fields: category, subcategory, amount, isTransaction. Example of the output: {\"category\": \"Children\", \"subcategory\": \"Vocal\", \"amount\": 400.0, \"isTransaction\": true}. Categories and subcategories: " + categories + " Hints: " + hints + " IMPORTANT: Do not add any explanation or extra text. Only output the JSON object."
 	userPrompt := fmt.Sprintf("Classify this bank push notification.\nApp: %s\nTitle: %s\nMessage: %s", notification.App, notification.Title, notification.Message)
+	if detectBank(notification.App) == "revolut" {
+		userPrompt += revolutPromptHint
+	}
 
 	response := aiService.Request("Morph", "Translates a bank push notification into: Category, Subcategory, Amount", systemPrompt, userPrompt, &ctx)
 	if response == nil {
@@ -214,7 +257,7 @@ func NotificationHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	absoluteAmount := math.Abs(response.Amount)
-	accountName := resolveAccountName(notification.App, notification.Message)
+	accountName := resolveAccountName(notification.App, notification.Title+"\n"+notification.Message)
 
 	txTime := parseNotificationDate(notification.Date)
 

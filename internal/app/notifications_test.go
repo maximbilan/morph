@@ -212,6 +212,34 @@ func TestNotificationHandler_NonTransactionIsIgnored(t *testing.T) {
 	}
 }
 
+func TestNotificationHandler_RevolutUsesCurrencyFromTitle(t *testing.T) {
+	fakes := installAppFakes(t)
+	fakes.ai.response = &aiservice.Response{
+		Category:      "Multimedia",
+		Subcategory:   "Applications",
+		Amount:        9.99,
+		IsTransaction: true,
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/notificationHandler", strings.NewReader(`{"app":"Revolut","title":"Paid $9.99","message":"Apple"}`))
+	rr := httptest.NewRecorder()
+
+	NotificationHandler(rr, req)
+
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", rr.Code, http.StatusOK)
+	}
+	if !strings.Contains(fakes.ai.userPrompt, revolutPromptHint) {
+		t.Fatalf("user prompt = %q, want Revolut hint", fakes.ai.userPrompt)
+	}
+	if len(fakes.deepLink.calls) != 1 {
+		t.Fatalf("deep link calls = %d, want 1", len(fakes.deepLink.calls))
+	}
+	if got := fakes.deepLink.calls[0].account; got != "RevolutUSD" {
+		t.Fatalf("deep link account = %q, want RevolutUSD", got)
+	}
+}
+
 func TestResolveAccountName(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -254,6 +282,54 @@ func TestResolveAccountName(t *testing.T) {
 			app:     "Privat24",
 			message: "-10€ Some payment\n5*89 09:00\nБал. 100€",
 			want:    "PrivatEUR",
+		},
+		{
+			name:    "Revolut EUR from balance line",
+			app:     "Revolut",
+			message: "Trait\n🍽️ Paid €3.80 at Trait\nEUR Balance: €83.86",
+			want:    "RevolutEUR",
+		},
+		{
+			name:    "Revolut USD balance line wins over EUR payment",
+			app:     "Revolut",
+			message: "Trait\n🍽️ Paid €3.80 at Trait\nUSD Balance: $83.86",
+			want:    "RevolutUSD",
+		},
+		{
+			name:    "Revolut EUR balance line wins over USD payment",
+			app:     "Revolut",
+			message: "Trait\n🍽️ Paid $3.80 at Trait\nEUR Balance: €83.86",
+			want:    "RevolutEUR",
+		},
+		{
+			name:    "Revolut EUR from symbol",
+			app:     "Revolut",
+			message: "Mercadona\nPaid €12.50",
+			want:    "RevolutEUR",
+		},
+		{
+			name:    "Revolut USD from symbol",
+			app:     "Revolut",
+			message: "Apple\nPaid $9.99",
+			want:    "RevolutUSD",
+		},
+		{
+			name:    "Revolut USD from currency code",
+			app:     "revolut",
+			message: "Apple\nPaid 9.99 USD",
+			want:    "RevolutUSD",
+		},
+		{
+			name:    "Revolut with both currencies uses EUR",
+			app:     "Revolut",
+			message: "Apple\nPaid $9.99 (€9.20)",
+			want:    "RevolutEUR",
+		},
+		{
+			name:    "Revolut without EUR or USD uses EUR",
+			app:     "Revolut",
+			message: "Tesco\nPaid £5.00",
+			want:    "RevolutEUR",
 		},
 		{
 			name:    "known bank but unrecognized account falls back to app name",
