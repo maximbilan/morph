@@ -8,6 +8,7 @@ on:
     - cron: '0 8 * * 1'
 
 permissions:
+  actions: write
   contents: write
   pull-requests: write
 
@@ -85,7 +86,28 @@ jobs:
           echo "Open PR already exists for $BRANCH; branch was force-updated."
         fi
 
-    # Only reached when build and tests passed above
+    # CI on PRs opened with GITHUB_TOKEN waits for manual approval, so start it explicitly
+    - name: Run CI on the pull request branch
+      if: steps.changes.outputs.changed == 'true' && github.ref == 'refs/heads/main'
+      timeout-minutes: 20
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      run: |
+        SHA="$(git rev-parse HEAD)"
+        gh workflow run build_and_test.yml --ref "chore/update-deps"
+
+        while true; do
+          sleep 10
+          RESULT="$(gh run list --workflow build_and_test.yml --event workflow_dispatch --commit "$SHA" \
+            --limit 1 --json status,conclusion --jq '.[] | "\(.status) \(.conclusion)"')" || continue
+          echo "CI: ${RESULT:-not started}"
+          case "$RESULT" in
+            "completed success") exit 0 ;;
+            completed*) echo "CI did not pass; leaving the PR open."; exit 1 ;;
+          esac
+        done
+
+    # Only reached when CI passed above
     - name: Merge pull request
       if: steps.changes.outputs.changed == 'true' && github.ref == 'refs/heads/main'
       env:
