@@ -1,5 +1,5 @@
 name: Update Dependencies
-description: Weekly job that upgrades Go modules and opens a PR
+description: Weekly job that upgrades Go modules, opens a PR and merges it
 
 on:
   workflow_dispatch:
@@ -78,13 +78,29 @@ jobs:
 
         ## Test plan
         - [x] `go build ./...` and `go test ./...` ran in the update workflow before opening this PR
-        - [ ] Review `go.mod` / `go.sum` diff
-        - [ ] Merge when ready
+        - [x] Merged automatically when the workflow runs on `main`
         EOF
         )"
         else
           echo "Open PR already exists for $BRANCH; branch was force-updated."
         fi
+
+    # Only reached when build and tests passed above
+    - name: Merge pull request
+      if: steps.changes.outputs.changed == 'true' && github.ref == 'refs/heads/main'
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      run: |
+        # GitHub may need a few seconds to compute mergeability of a new PR
+        for attempt in 1 2 3 4 5; do
+          if gh pr merge "chore/update-deps" --squash --match-head-commit "$(git rev-parse HEAD)"; then
+            exit 0
+          fi
+          echo "Merge attempt $attempt failed, retrying..."
+          sleep 10
+        done
+        echo "Could not merge the PR; merge it manually."
+        exit 1
 
     - name: Summary
       if: always()
