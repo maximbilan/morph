@@ -229,14 +229,42 @@ func TestNotificationHandler_RevolutUsesCurrencyFromTitle(t *testing.T) {
 	if rr.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d", rr.Code, http.StatusOK)
 	}
-	if !strings.Contains(fakes.ai.userPrompt, revolutPromptHint) {
-		t.Fatalf("user prompt = %q, want Revolut hint", fakes.ai.userPrompt)
+	if !strings.Contains(fakes.ai.userPrompt, multiCurrencyPromptHint) {
+		t.Fatalf("user prompt = %q, want multi-currency hint", fakes.ai.userPrompt)
 	}
 	if len(fakes.deepLink.calls) != 1 {
 		t.Fatalf("deep link calls = %d, want 1", len(fakes.deepLink.calls))
 	}
 	if got := fakes.deepLink.calls[0].account; got != "RevolutUSD" {
 		t.Fatalf("deep link account = %q, want RevolutUSD", got)
+	}
+}
+
+func TestNotificationHandler_WiseUsesEURAccount(t *testing.T) {
+	fakes := installAppFakes(t)
+	fakes.ai.response = &aiservice.Response{
+		Category:      "Food",
+		Subcategory:   "Shop",
+		Amount:        13.37,
+		IsTransaction: true,
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/notificationHandler", strings.NewReader(`{"app":"Wise","title":"Wise","message":"13.37 EUR spent at Mercadona. Tap to see details"}`))
+	rr := httptest.NewRecorder()
+
+	NotificationHandler(rr, req)
+
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", rr.Code, http.StatusOK)
+	}
+	if !strings.Contains(fakes.ai.userPrompt, multiCurrencyPromptHint) {
+		t.Fatalf("user prompt = %q, want multi-currency hint", fakes.ai.userPrompt)
+	}
+	if len(fakes.deepLink.calls) != 1 {
+		t.Fatalf("deep link calls = %d, want 1", len(fakes.deepLink.calls))
+	}
+	if got := fakes.deepLink.calls[0].account; got != "WiseEUR" {
+		t.Fatalf("deep link account = %q, want WiseEUR", got)
 	}
 }
 
@@ -330,6 +358,24 @@ func TestResolveAccountName(t *testing.T) {
 			app:     "Revolut",
 			message: "Tesco\nPaid £5.00",
 			want:    "RevolutEUR",
+		},
+		{
+			name:    "Wise EUR from currency code",
+			app:     "Wise",
+			message: "Wise\n13.37 EUR spent at Mercadona. Tap to see details",
+			want:    "WiseEUR",
+		},
+		{
+			name:    "Wise USD from currency code",
+			app:     "Wise",
+			message: "Wise\n13.37 USD spent at Apple. Tap to see details",
+			want:    "WiseUSD",
+		},
+		{
+			name:    "Wise without EUR or USD uses EUR",
+			app:     "Wise",
+			message: "Wise\n13.37 PLN spent at Grand Hotel Lodz. Tap to see details",
+			want:    "WiseEUR",
 		},
 		{
 			name:    "known bank but unrecognized account falls back to app name",
