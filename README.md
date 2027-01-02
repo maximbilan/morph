@@ -231,7 +231,7 @@ go build ./...
 The project includes GitHub Actions workflows for:
 
 - **Build and Test**: Automatically builds and tests the project on pull requests
-- **Deploy**: Deploys Cloud Functions to production (manual trigger)
+- **Deploy**: Deploys Cloud Functions to production on every merge to `main` (can also be run manually)
 - **Setup Scripts**: Workflows for setting up webhooks and bot configurations
 
 ## Scripts
